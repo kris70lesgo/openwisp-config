@@ -194,6 +194,7 @@ BASEURL="$URL/controller"
 CONFIGURATION_ARCHIVE="$WORKING_DIR/configuration.tar.gz"
 CONFIGURATION_CHECKSUM="$WORKING_DIR/checksum"
 PERSISTENT_CHECKSUM="/etc/openwisp/checksum"
+PENDING_APPLIED="/etc/openwisp/pending_applied"
 CONFIGURATION_BACKUP="$WORKING_DIR/backup.tar.gz"
 BACKUP_FILE_LIST="$WORKING_DIR/backup_file_list.conf"
 REGISTRATION_PARAMETERS="$WORKING_DIR/registration_parameters"
@@ -651,6 +652,12 @@ report_status() {
 	rm $STATUS_REPORT
 }
 
+report_applied() {
+	if retry_with_backoff report_status "applied"; then
+		rm -f "$PENDING_APPLIED"
+	fi
+}
+
 # performs configuration test and reports result
 test_configuration() {
 	if ! apply_configuration "$1"; then
@@ -833,14 +840,13 @@ update_configuration() {
 		env -i ACTION="config-applied" /sbin/hotplug-call openwisp
 		# store the new checksum as last known checksum
 		cp "$CONFIGURATION_CHECKSUM" "$PERSISTENT_CHECKSUM"
-		retry_with_backoff report_status "applied"
+		# Keep the applied status pending across restarts until it is reported.
+		touch "$PENDING_APPLIED"
+		report_applied
 	else
-		retry_with_backoff report_status "error"
-	fi
-	# if reporting of the status fails, let it retry in the next cycle
-	# shellcheck disable=SC2181
-	if [ "$?" -ne "0" ]; then
-		rm -f $CONFIGURATION_CHECKSUM $PERSISTENT_CHECKSUM
+		if ! retry_with_backoff report_status "error"; then
+			rm -f "$CONFIGURATION_CHECKSUM" "$PERSISTENT_CHECKSUM"
+		fi
 	fi
 
 	rm $APPLYING_CONF
@@ -985,9 +991,18 @@ while true; do
 
 	configuration_changed
 
-	if [ "$?" -eq "1" ]; then
-		update_configuration
-	fi
+	case $? in
+		1)
+			# A pending report for the previous configuration is now obsolete.
+			rm -f "$PENDING_APPLIED"
+			update_configuration
+			;;
+		0)
+			if [ -f "$PENDING_APPLIED" ]; then
+				report_applied
+			fi
+			;;
+	esac
 	env -i ACTION="end-of-cycle" /sbin/hotplug-call openwisp
 
 	# handle SIGUSR1 to interrupt sleep

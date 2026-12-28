@@ -138,7 +138,9 @@ perform a basic test, which consists in trying to contact the controller
 again;
 
 If the test succeeds, the configuration is considered applied and the
-backup is deleted.
+backup is deleted. If the agent cannot report the applied status to the
+controller, it retries the report on a later cycle without applying the
+same configuration again.
 
 If the test fails, the backup is restored and the agent will log the
 failure via syslog (see :doc:`debugging` for more information on auditing
